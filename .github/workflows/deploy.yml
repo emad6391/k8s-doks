@@ -1,0 +1,88 @@
+name: Deploy Platform
+
+on:
+  workflow_dispatch:
+
+jobs:
+  infra:
+    name: Deploy Infrastructure
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: terraform/infra/envs/dev
+
+    env:
+      DIGITALOCEAN_TOKEN: ${{ secrets.DIGITALOCEAN_TOKEN }}
+      TF_VAR_do_token: ${{ secrets.DIGITALOCEAN_TOKEN }}
+
+    outputs:
+      cluster_name: ${{ steps.cluster.outputs.cluster_name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform Init
+        run: terraform init
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Validate
+        run: terraform validate
+      - name: Run tfsec
+        uses: aquasecurity/tfsec-action@v1.0.3
+      - name: Run Checkov
+        uses: bridgecrewio/checkov-action@master
+
+      - name: Terraform Plan
+        run: terraform plan
+
+      - name: Terraform Apply
+        run: terraform apply -auto-approve
+
+      - name: Get Cluster Name
+        id: cluster
+        run: |
+          echo "cluster_name=$(terraform output -raw cluster_name)" >> $GITHUB_OUTPUT
+
+  bootstrap:
+    name: Bootstrap Kubernetes
+    runs-on: ubuntu-latest
+    needs: infra
+
+    defaults:
+      run:
+        working-directory: terraform/kubernetes-bootstrap/envs/dev
+
+    env:
+      DIGITALOCEAN_TOKEN: ${{ secrets.DIGITALOCEAN_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install doctl
+        uses: digitalocean/action-doctl@v2
+        with:
+          token: ${{ secrets.DIGITALOCEAN_TOKEN }}
+
+      - name: Save kubeconfig
+        run: |
+          doctl kubernetes cluster kubeconfig save ${{ needs.infra.outputs.cluster_name }}
+
+      - name: Wait for cluster readiness
+        run: |
+          kubectl wait --for=condition=Ready nodes --all --timeout=10m
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Apply
+        run: terraform apply -auto-approve

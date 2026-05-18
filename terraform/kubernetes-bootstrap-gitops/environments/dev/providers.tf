@@ -1,0 +1,45 @@
+terraform {
+  required_providers {
+    kubernetes = {
+      source = "hashicorp/kubernetes"
+    }
+
+    helm = {
+      source = "hashicorp/helm"
+    }
+  }
+}
+
+data "terraform_remote_state" "infra" {
+  backend = "remote"
+
+  config = {
+    organization = "YOUR_ORG"
+
+    workspaces = {
+      name = "platform-dev-infra"
+    }
+  }
+}
+
+provider "kubernetes" {
+  host = data.terraform_remote_state.infra.outputs.kube_host
+
+  token = data.terraform_remote_state.infra.outputs.kube_token
+
+  cluster_ca_certificate = base64decode(
+    data.terraform_remote_state.infra.outputs.kube_ca
+  )
+}
+
+provider "helm" {
+  kubernetes {
+    host = data.terraform_remote_state.infra.outputs.kube_host
+
+    token = data.terraform_remote_state.infra.outputs.kube_token
+
+    cluster_ca_certificate = base64decode(
+      data.terraform_remote_state.infra.outputs.kube_ca
+    )
+  }
+}
